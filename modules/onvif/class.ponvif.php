@@ -1012,5 +1012,47 @@ class Ponvif {
 			return $response['Envelope']['Body']['PullMessagesResponse'];
 	}
 
+	// Extends the lifetime of a subscription created with events_Subscribe()
+	public function events_Renew($endpoint) {
+		$REQ=$this->_makeToken();
+		$post_string='<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing"><s:Header><wsa:Action>http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest</wsa:Action><wsa:To>%%ADDRESS%%</wsa:To><Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"><UsernameToken><Username>%%USERNAME%%</Username><Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">%%PASSWORD%%</Password><Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">%%NONCE%%</Nonce><Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">%%CREATED%%</Created></UsernameToken></Security></s:Header><s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT60M</TerminationTime></Renew></s:Body></s:Envelope>';
+		$post_string=str_replace(array("%%USERNAME%%",
+			"%%PASSWORD%%",
+			"%%NONCE%%",
+			"%%CREATED%%",
+			"%%ADDRESS%%"),
+			array($REQ['USERNAME'],
+				$REQ['PASSDIGEST'],
+				$REQ['NONCE'],
+				$REQ['TIMESTAMP'],
+				htmlspecialchars($endpoint)),
+			$post_string);
+		if ($this->isFault($response=$this->_send_request($endpoint,$post_string))) {
+			return false;
+		}
+		return isset($response['Envelope']['Body']['RenewResponse']);
+	}
+
+	// Releases a subscription (cameras keep only a few of them)
+	public function events_Unsubscribe($endpoint) {
+		$REQ=$this->_makeToken();
+		$post_string='<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing"><s:Header><wsa:Action>http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/UnsubscribeRequest</wsa:Action><wsa:To>%%ADDRESS%%</wsa:To><Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"><UsernameToken><Username>%%USERNAME%%</Username><Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">%%PASSWORD%%</Password><Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">%%NONCE%%</Nonce><Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">%%CREATED%%</Created></UsernameToken></Security></s:Header><s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/></s:Body></s:Envelope>';
+		$post_string=str_replace(array("%%USERNAME%%",
+			"%%PASSWORD%%",
+			"%%NONCE%%",
+			"%%CREATED%%",
+			"%%ADDRESS%%"),
+			array($REQ['USERNAME'],
+				$REQ['PASSDIGEST'],
+				$REQ['NONCE'],
+				$REQ['TIMESTAMP'],
+				htmlspecialchars($endpoint)),
+			$post_string);
+		if ($this->isFault($response=$this->_send_request($endpoint,$post_string))) {
+			return false;
+		}
+		return true;
+	}
+
 } // end class
 ?>

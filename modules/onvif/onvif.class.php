@@ -254,6 +254,10 @@ function run() {
         }
 
         if ($rec['SUBSCRIBE']) {
+            if ($rec['SUBSCRIPTION_ADDRESS']) {
+                // free the camera's slot taken by the previous subscription
+                $onvif_object->events_Unsubscribe($rec['SUBSCRIPTION_ADDRESS']);
+            }
             $response = $onvif_object->events_Subscribe();
             //dprint($response);
 
@@ -262,6 +266,9 @@ function run() {
             DebMes("Update subscription response: ".json_encode($response),'onvif');
             if ($response['SubscriptionReference']['Address']) {
                 $rec['SUBSCRIPTION_ADDRESS']=$response['SubscriptionReference']['Address'];
+                SQLUpdate('onvif_devices',$rec);
+            } elseif ($rec['SUBSCRIPTION_ADDRESS']) {
+                $rec['SUBSCRIPTION_ADDRESS']='';
                 SQLUpdate('onvif_devices',$rec);
             }
             //dprint($onvif_object,false);
@@ -484,7 +491,7 @@ function usual(&$out) {
  function processCycle() {
 
      include_once(DIR_MODULES.'onvif/class.ponvif.php');
-     $updateTimeout=45; // subscription update timer
+     $updateTimeout=1800; // renew the subscription (it lives 60 minutes) this often
 
      $devices=SQLSelect("SELECT * FROM onvif_devices");
      $total = count($devices);
@@ -508,18 +515,29 @@ function usual(&$out) {
              $this->onvif_devices[$devices[$i]['ID']]['updated']=0;
              $this->onvif_devices[$devices[$i]['ID']]['polled']=0;
              $this->onvif_devices[$devices[$i]['ID']]['events']=array();
+             $this->onvif_devices[$devices[$i]['ID']]['fails']=0;
+             $this->onvif_devices[$devices[$i]['ID']]['initialized']=0;
              $this->onvif_devices[$devices[$i]['ID']]['onvif']=new Ponvif();
          }
 
 
-         if ((time()-$this->onvif_devices[$devices[$i]['ID']]['updated'])>=$updateTimeout) {
+         if ((time()-$this->onvif_devices[$devices[$i]['ID']]['updated'])>=$updateTimeout || $this->onvif_devices[$devices[$i]['ID']]['fails']>=3) {
 
              $this->getConfig();
              if ($this->config['DEBUG']==1) 
              DebMes("ONVIF Device ".$devices[$i]['TITLE']." updating subscription",'onvif');
              $this->onvif_devices[$devices[$i]['ID']]['updated']=time();
-             $this->updateDevice($devices[$i]['ID'], $this->onvif_devices[$devices[$i]['ID']]['onvif'],1); // quick update
-             $devices[$i]=SQLSelectOne("SELECT * FROM onvif_devices WHERE ID=".$devices[$i]['ID']);
+             $renewed=false;
+             if ($this->onvif_devices[$devices[$i]['ID']]['initialized'] && $this->onvif_devices[$devices[$i]['ID']]['fails']<3 && $devices[$i]['SUBSCRIPTION_ADDRESS']!='') {
+                 $renewed=$this->onvif_devices[$devices[$i]['ID']]['onvif']->events_Renew($devices[$i]['SUBSCRIPTION_ADDRESS']);
+             }
+             if (!$renewed) {
+                 // first start, failed renew or repeated poll errors: create a new subscription
+                 $this->updateDevice($devices[$i]['ID'], $this->onvif_devices[$devices[$i]['ID']]['onvif'],1); // quick update
+                 $this->onvif_devices[$devices[$i]['ID']]['initialized']=1;
+                 $this->onvif_devices[$devices[$i]['ID']]['fails']=0;
+                 $devices[$i]=SQLSelectOne("SELECT * FROM onvif_devices WHERE ID=".$devices[$i]['ID']);
+             }
          }
          if ($devices[$i]['SUBSCRIPTION_ADDRESS']!='' && is_object($this->onvif_devices[$devices[$i]['ID']]['onvif'])) {
              if (!$devices[$i]['SUBSCRIPTION_TIMEOUT']) {
@@ -536,6 +554,7 @@ function usual(&$out) {
 
                  $this->onvif_devices[$devices[$i]['ID']]['polled']=time();
                  $response=$this->onvif_devices[$devices[$i]['ID']]['onvif']->events_Pull($subscription_address);
+                 $this->onvif_devices[$devices[$i]['ID']]['fails']=is_array($response)?0:$this->onvif_devices[$devices[$i]['ID']]['fails']+1;
                  if (is_array($response)) {
                  	
                  if(isset($response['NotificationMessage'][0]))
