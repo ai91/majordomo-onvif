@@ -27,7 +27,7 @@
     // some action for every record if required
     ////directman66
 $ip=$res[$i]['IP'];
-$lastping=$mhdevices[$i]['LASTPING'];
+$lastping=$res[$i]['LASTPING'];
 //echo time()-$lastping;
 if (time()-$lastping>300) {
 $online=ping(processTitle($ip));
