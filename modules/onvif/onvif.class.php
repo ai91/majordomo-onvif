@@ -557,9 +557,10 @@ function usual(&$out) {
                  $this->onvif_devices[$devices[$i]['ID']]['fails']=is_array($response)?0:$this->onvif_devices[$devices[$i]['ID']]['fails']+1;
                  if (is_array($response)) {
                  	
+                 $responses=array(); // start from an empty list on every poll
                  if(isset($response['NotificationMessage'][0]))
                     	$responses=$response['NotificationMessage'];
-                    	else
+                    	elseif(isset($response['NotificationMessage']))
                     	$responses[]=$response['NotificationMessage'];
                     	
                  foreach ($responses as $response)
@@ -572,7 +573,7 @@ function usual(&$out) {
                      DebMes ("Event key: $message_time/$message_topic/$message_value",'onvif');
                      if (!in_array($event_key,$this->onvif_devices[$devices[$i]['ID']]['events'])) {
                          array_push($this->onvif_devices[$devices[$i]['ID']]['events'],$event_key);
-                         $this->onvif_devices[$devices[$i]['ID']]['events']=array_slice($this->onvif_devices[$devices[$i]['ID']]['events'],0,100);
+                         $this->onvif_devices[$devices[$i]['ID']]['events']=array_slice($this->onvif_devices[$devices[$i]['ID']]['events'],-100); // keep the newest 100
                          $url=BASE_URL.'/ajax/onvif.html';
                          $post = array('id' => $devices[$i]['ID'],'op' => 'event','response'   => json_encode($response));
                          $ch = curl_init();
