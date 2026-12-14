@@ -129,8 +129,13 @@ function run() {
 *
 * @access public
 */
- function discovery() {
-  $result = $this->onvif->discover();
+ function discovery($subnet='') {
+  if ($subnet!='') {
+   // unicast scan of a subnet (throws an Exception on a wrong value)
+   $result = $this->onvif->discoverRange($subnet);
+  } else {
+   $result = $this->onvif->discover();
+  }
 
   if (is_array($result)) {
    $total=count($result);
@@ -383,6 +388,22 @@ if ($this->view_mode=='update_settings') {
  if ($this->mode=='discovery') {
   $this->discovery();
   $this->redirect("?");
+ }
+
+ if ($this->mode=='scan') {
+  global $subnet;
+  $subnet=trim($subnet);
+  $out['SUBNET']=htmlspecialchars($subnet);
+  if ($subnet=='') {
+   $out['SCAN_ERROR']='Enter a subnet, e.g. 192.168.1.0/24';
+  } else {
+   try {
+    $this->discovery($subnet);
+    $this->redirect("?");
+   } catch (Exception $e) {
+    $out['SCAN_ERROR']=htmlspecialchars($e->getMessage());
+   }
+  }
  }
 
  if ($this->data_source=='onvif_devices' || $this->data_source=='') {

@@ -131,9 +131,7 @@ class Ponvif {
 	public function discover(){
 		$result = array();
 		$timeout = time() + $this->discoverytimeout;
-		// a new MessageID for every probe (a repeated one looks like a retransmission and may be dropped)
-		$uuid = sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x', mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000, mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff));
-		$post_string = '<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>uuid:'.$uuid.'</w:MessageID><w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>';
+		$post_string = $this->_probeString();
 		try {
 			if(FALSE == ($sock = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP))){
 				echo('Create socket error: ['.socket_last_error().'] '.socket_strerror(socket_last_error()));
@@ -163,6 +161,88 @@ class Ponvif {
 		} catch (Exception $e) {}
 		sort($result);
 		return $result;
+	}
+
+	// WS-Discovery Probe message (a new MessageID every time)
+	protected function _probeString() {
+		// a new MessageID for every probe (a repeated one looks like a retransmission and may be dropped)
+		$uuid = sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x', mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000, mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff));
+		$post_string = '<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>uuid:'.$uuid.'</w:MessageID><w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>';
+		return $post_string;
+	}
+
+	/*
+		WS-Discovery by unicast: send the Probe straight to every address of a subnet (CIDR, e.g. 192.168.1.0/24).
+		Multicast does not cross routers, VLANs or the docker bridge network, unicast does.
+		Returns the same structure as discover(); throws an Exception on a wrong subnet.
+	*/
+	public function discoverRange($cidr, $maxaddresses = 1024) {
+		$cidr = trim($cidr);
+		if (!preg_match('#^(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,2}))?$#', $cidr, $m) || ip2long($m[1]) === false) {
+			throw new Exception('Invalid subnet, expected something like 192.168.1.0/24');
+		}
+		$bits = (isset($m[2]) && $m[2] !== '') ? (int)$m[2] : 32;
+		if ($bits > 32) {
+			throw new Exception('Invalid subnet, expected something like 192.168.1.0/24');
+		}
+		$count = pow(2, 32 - $bits); // float: exact, works on 32-bit PHP too
+		if ($count > $maxaddresses) {
+			throw new Exception('Subnet is too large (at most '.$maxaddresses.' addresses, /22)');
+		}
+		$network = floor((float)sprintf('%u', ip2long($m[1])) / $count) * $count;
+		$first = $network;
+		$last = $network + $count - 1;
+		if ($bits <= 30) { // skip the network and the broadcast address
+			$first++;
+			$last--;
+		}
+		if (!function_exists('socket_create')) {
+			throw new Exception('PHP sockets extension is not available');
+		}
+		$sock = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+		if ($sock === false) {
+			throw new Exception('Create socket error: '.socket_strerror(socket_last_error()));
+		}
+		if (@socket_bind($sock, $this->discoverybindip, 0) === false) {
+			$err = socket_strerror(socket_last_error($sock));
+			socket_close($sock);
+			throw new Exception('Bind socket error: '.$err);
+		}
+		for ($n = $first; $n <= $last; $n++) {
+			$post_string = $this->_probeString();
+			@socket_sendto($sock, $post_string, strlen($post_string), 0, $this->_longToIp($n), $this->discoverymcastport);
+		}
+		$result = array();
+		$deadline = microtime(true) + max($this->discoverytimeout, 3);
+		while (microtime(true) < $deadline) {
+			$read = array($sock); $w = null; $ex = null;
+			$ready = @socket_select($read, $w, $ex, 0, 200000);
+			if ($ready === false) { usleep(100000); continue; }
+			if ($ready < 1) continue;
+			$response = ''; $from = ''; $port = 0;
+			if (@socket_recvfrom($sock, $response, 65535, 0, $from, $port) === false || $response === '') continue;
+			try {
+				$response = $this->_xml2array($response);
+			} catch (Exception $e) {
+				continue;
+			}
+			if ($this->isFault($response) || !isset($response['Envelope']['Body']['ProbeMatches']['ProbeMatch'])) continue;
+			$match = $response['Envelope']['Body']['ProbeMatches']['ProbeMatch'];
+			if (isset($match[0])) $match = $match[0]; // several matches in one reply
+			$match['IPAddr'] = $from;
+			if ($this->discoveryhideduplicates) {
+				$result[$from] = $match;
+			} else {
+				$result[] = $match;
+			}
+		}
+		socket_close($sock);
+		sort($result);
+		return $result;
+	}
+
+	protected function _longToIp($n) { // $n may be a float (32-bit PHP)
+		return sprintf('%d.%d.%d.%d', floor($n / 16777216) % 256, floor($n / 65536) % 256, floor($n / 256) % 256, fmod($n, 256));
 	}
 
 	/*
