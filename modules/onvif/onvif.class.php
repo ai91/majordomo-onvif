@@ -555,6 +555,9 @@ function usual(&$out) {
                  $this->onvif_devices[$devices[$i]['ID']]['polled']=time();
                  $response=$this->onvif_devices[$devices[$i]['ID']]['onvif']->events_Pull($subscription_address);
                  $this->onvif_devices[$devices[$i]['ID']]['fails']=is_array($response)?0:$this->onvif_devices[$devices[$i]['ID']]['fails']+1;
+                 if (!is_array($response)) {
+                     DebMes("ONVIF Device ".$devices[$i]['TITLE']." poll failed: ".substr(json_encode($this->onvif_devices[$devices[$i]['ID']]['onvif']->getLastResponse()),0,500),'onvif');
+                 }
                  if (is_array($response)) {
                  	
                  $responses=array(); // start from an empty list on every poll
